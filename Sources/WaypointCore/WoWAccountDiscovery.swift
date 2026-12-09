@@ -63,7 +63,10 @@ public final class WoWAccountDiscovery {
     nonisolated static func endpoint(for region: Region) -> Endpoint? {
         switch region {
         case .us: Endpoint(host: "us.actual.battle.net", port: 1119, regionID: 1)
-        case .eu, .kr, .cn: nil
+        // Battle.net numbers Europe 2 (US 1, KR 3, TW 4, CN 5). Added in the
+        // rymdlego fork; the service and certificate match the US one.
+        case .eu: Endpoint(host: "eu.actual.battle.net", port: 1119, regionID: 2)
+        case .kr, .cn: nil
         }
     }
 

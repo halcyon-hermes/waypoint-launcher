@@ -179,7 +179,8 @@ private func failure(_ frames: [Data]) async -> (WoWAccountDiscovery.Failure?, S
 
 @Test @MainActor func discoveryIsOnlyOfferedWhereItWasSeenWorking() async {
     #expect(WoWAccountDiscovery.supports(.us))
-    for region in Region.allCases where region != .us {
+    #expect(WoWAccountDiscovery.supports(.eu))
+    for region in Region.allCases where region != .us && region != .eu {
         #expect(!WoWAccountDiscovery.supports(region))
         var connections = 0
         let discovery = WoWAccountDiscovery(transport: { _ in connections += 1; return ScriptedServer(oneAccount) })
@@ -190,6 +191,8 @@ private func failure(_ frames: [Data]) async -> (WoWAccountDiscovery.Failure?, S
     }
     #expect(WoWAccountDiscovery.endpoint(for: .us)
             == WoWAccountDiscovery.Endpoint(host: "us.actual.battle.net", port: 1119, regionID: 1))
+    #expect(WoWAccountDiscovery.endpoint(for: .eu)
+            == WoWAccountDiscovery.Endpoint(host: "eu.actual.battle.net", port: 1119, regionID: 2))
 }
 
 // MARK: A running game

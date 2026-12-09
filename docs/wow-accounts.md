@@ -34,9 +34,9 @@ The library row shows the chosen license next to the version and region, but
 only when the account has more than one license and the chosen one is still
 listed.
 
-Lookup is currently limited to Americas, the region verified by the original
-contributor. In other regions WoW uses the license Battle.net chose, if any,
-or asks at login.
+Lookup works in Americas, verified by the original contributor, and Europe
+(`eu.actual.battle.net`, region 2), added in the rymdlego fork. In other
+regions WoW uses the license Battle.net chose, if any, or asks at login.
 Discovery does not establish subscription status or access to any particular
 WoW edition. WoW's servers make those decisions.
 
