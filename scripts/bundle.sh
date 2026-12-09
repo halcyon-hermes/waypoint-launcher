@@ -34,11 +34,9 @@ if [[ "${WINDOWS_EXPERIMENTAL:-0}" == "1" ]]; then
 else
     bundle_id="${BUNDLE_ID:-dev.waypoint.launcher}"
 fi
-if [[ -z "${SPARKLE_FEED+set}" && "$identity" != "-" && "${WINDOWS_EXPERIMENTAL:-0}" != "1" ]]; then
-    feed="https://storage.yandexcloud.net/macos-releases/waypoint/appcast.xml"
-else
-    feed="${SPARKLE_FEED:-}"
-fi
+# rymdlego fork: never fall back to upstream's release feed, even when
+# signing. Self-updates happen only with an explicit SPARKLE_FEED.
+feed="${SPARKLE_FEED:-}"
 if [[ "${WINDOWS_EXPERIMENTAL:-0}" == "1" && "$feed" == "https://storage.yandexcloud.net/macos-releases/waypoint/appcast.xml" ]]; then
     print -u2 "Experimental builds cannot use the production Sparkle feed"
     exit 1
@@ -51,7 +49,8 @@ if [[ "$channel" == "tip" && "$feed" == "https://storage.yandexcloud.net/macos-r
 fi
 # Public half of the EdDSA key that signs updates; the private half lives in
 # the release machine's keychain (generate_keys --account waypoint).
-sparkle_public_key="mfL3STHC28BUAVXlUOjMVv0pZ8noAtFWM115ekfpbsg="
+# rymdlego fork: no default key, so no upstream-signed update is trusted.
+sparkle_public_key="${SPARKLE_PUBLIC_KEY:-}"
 
 swift_flags=()
 [[ "${WINDOWS_EXPERIMENTAL:-0}" != "1" ]] || swift_flags=(-Xswiftc -DWAYPOINT_WINDOWS_EXPERIMENTAL)
@@ -70,7 +69,8 @@ sparkle="$app/Contents/Frameworks/Sparkle.framework"
 ditto "$bin_dir/Sparkle.framework" "$sparkle"
 rm -rf "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
 
-sparkle_keys="    <key>SUPublicEDKey</key><string>${sparkle_public_key}</string>"
+sparkle_keys=""
+[[ -z "$sparkle_public_key" ]] || sparkle_keys="    <key>SUPublicEDKey</key><string>${sparkle_public_key}</string>"
 windows_experimental=""
 if [[ "${WINDOWS_EXPERIMENTAL:-0}" == "1" ]]; then
     windows_experimental="    <key>WaypointWindowsExperimental</key><true/>"
