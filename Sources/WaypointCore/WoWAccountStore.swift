@@ -88,6 +88,15 @@ public struct WoWAccountStore: Equatable, Sendable {
             .flatMap { listed($0, owner: token.accountID, region: region) }?.name
     }
 
+    /// The `GAME_ACCOUNT` for one more client next to a running one
+    /// (multiboxing): the license picked for this launch only, never the
+    /// saved choice. `nil` (WoW asks at login) for "Ask in WoW", and for a
+    /// license the last lookup no longer lists, as with `launchAccount`.
+    public func extraLaunchAccount(_ account: WoWGameAccount?, for token: LoginToken, region: Region) -> String? {
+        guard let account, account.isValid else { return nil }
+        return listed(account, owner: token.accountID, region: region)?.name
+    }
+
     /// Whether a launch with `token` should leave the license Battle.net
     /// chose for that account alone: Waypoint has no choice of its own and
     /// never looked the licenses up, so it can't do better. After a lookup,

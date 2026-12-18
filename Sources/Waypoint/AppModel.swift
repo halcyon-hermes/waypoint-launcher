@@ -1845,9 +1845,23 @@ final class AppModel {
         return request.kind == .update || request.kind == .languages
     }
 
-    func canPlay(_ game: Game) -> Bool {
+    func canPlay(_ game: Game) -> Bool { !isRunning(game) && canStart(game) }
+
+    /// Fork (multiboxing): one more client of a native WoW that is already
+    /// running, e.g. on the other WoW license. Battle.net allows this; the
+    /// launch itself already opens a new app instance. Same gates as Play
+    /// apart from the running client.
+    func canPlayAnother(_ game: Game) -> Bool { isNativeWoW(game) && isRunning(game) && canStart(game) }
+
+    /// Which license `play(_:another:)` starts the extra client on.
+    enum AnotherWoW: Equatable {
+        case askInWoW
+        case account(WoWGameAccount)
+    }
+
+    private func canStart(_ game: Game) -> Bool {
         !(isNativeWoW(game) && downloadQueue.wowPlayGate.isApplying) &&
-            !isPreparingToQuit && game.isSupported && !isRunning(game) && (!isBusy(game) || canPlayDuringDownload(game)) &&
+            !isPreparingToQuit && game.isSupported && (!isBusy(game) || canPlayDuringDownload(game)) &&
             (game.install.isLegacyClient || !isSigningIn) &&
             // WoW editions share one launch preference slot. Other games
             // can start while a WoW client consumes its handoff.
@@ -1857,8 +1871,10 @@ final class AppModel {
     /// `forceSignIn` skips the saved token, for when the game rejects it.
     /// `accountID`: Play As, another saved account for this launch only; the
     /// active one stays active.
-    func play(_ game: Game, forceSignIn: Bool = false, as accountID: String? = nil) async {
-        guard canPlay(game) else { return }
+    /// `another`: start one more client next to the running one, on that
+    /// license for this launch only (the saved WoW Account stays).
+    func play(_ game: Game, forceSignIn: Bool = false, as accountID: String? = nil, another: AnotherWoW? = nil) async {
+        guard another == nil ? canPlay(game) : canPlayAnother(game) else { return }
         if let edition = game.install.legacyEdition {
             await playLegacy(game, edition: edition)
             return
@@ -1967,7 +1983,13 @@ final class AppModel {
                 signIn = fresh
             }
             let token = signIn.token
-            if plan.codename == "WoW", !plan.isWindows {
+            if plan.codename == "WoW", !plan.isWindows, let another {
+                let pick: WoWGameAccount? = switch another { case .account(let account): account; case .askInWoW: nil }
+                plan.gameAccount = wowAccountStore.extraLaunchAccount(pick, for: token, region: plan.region)
+                // Without a license name WoW shows its own picker.
+                plan.keepsStoredGameAccount = false
+                Log.info(.launch, "another_client", nil, ["uid": game.id, "game_account": plan.gameAccount != nil ? "selected" : "ask"])
+            } else if plan.codename == "WoW", !plan.isWindows {
                 plan.gameAccount = wowAccountStore.launchAccount(for: token, uid: game.id, region: plan.region)
                 plan.keepsStoredGameAccount = plan.gameAccount == nil
                     && wowAccountStore.defersToBattleNet(for: token, uid: game.id, region: plan.region)
@@ -1997,7 +2019,10 @@ final class AppModel {
                         try await GameLauncher.launch(plan, token: token, gameName: game.displayName)
                     }
                 } else { pid = try await GameLauncher.launch(plan, token: token, gameName: game.displayName) }
-                if monitorsWoW, signIn.saved {
+                // An extra client shares Logs/Connection.log with the first
+                // one, so its login result isn't watched (it would replace
+                // the first client's receipt). A failed login shows in WoW.
+                if monitorsWoW, signIn.saved, another == nil {
                     observeWoWLogin(pid: pid, game: game, plan: plan, token: token, usedCache: usedCache)
                 } else if isHearthstone {
                     if hearthstoneSignInFailure != nil { hearthstoneSignInFailure = nil }

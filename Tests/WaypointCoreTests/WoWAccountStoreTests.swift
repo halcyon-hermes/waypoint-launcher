@@ -336,3 +336,26 @@ private let us1 = WoWAccountScope(owner: "1", uid: "wow", region: .us)
     store.select(wow2, owner: "111", uid: "wow", region: .eu)
     #expect(!store.defersToBattleNet(for: a, uid: "wow", region: .eu))
 }
+
+/// Fork (multiboxing): a second client goes out on the license picked for
+/// that launch, not the saved choice, and the saved choice stays.
+@Test func anExtraClientUsesThePickedLicenseOnly() throws {
+    let token = try #require(LoginToken("EU-0123456789abcdef0123456789abcdef-1"))
+    var store = WoWAccountStore()
+    store.cache([wow1, wow2], owner: "1", region: .eu)
+    store.select(wow1, owner: "1", uid: "wow", region: .eu)
+    #expect(store.extraLaunchAccount(wow2, for: token, region: .eu) == "WoW2")
+    #expect(store.extraLaunchAccount(wow1, for: token, region: .eu) == "WoW1")
+    // "Ask in WoW": no license name, WoW shows its picker.
+    #expect(store.extraLaunchAccount(nil, for: token, region: .eu) == nil)
+    #expect(store.selected(owner: "1", uid: "wow", region: .eu) == wow1)
+    // Gone from the account, or another owner's catalog: WoW asks.
+    store.cache([wow1], owner: "1", region: .eu)
+    #expect(store.extraLaunchAccount(wow2, for: token, region: .eu) == nil)
+    let other = try #require(LoginToken("EU-fedcba9876543210fedcba9876543210-2"))
+    store.cache([wow1], owner: "2", region: .eu)
+    #expect(store.extraLaunchAccount(wow2, for: other, region: .eu) == nil)
+    // Renamed: goes out under the current name.
+    store.cache([wow1, WoWGameAccount(id: wow2.id, name: "WoW5")], owner: "1", region: .eu)
+    #expect(store.extraLaunchAccount(wow2, for: token, region: .eu) == "WoW5")
+}

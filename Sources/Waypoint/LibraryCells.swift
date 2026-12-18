@@ -512,6 +512,27 @@ final class GameCell: NSView {
                 menu.addItem(ActionItem("Verify Files", enabled: state.canUpdate) { Task { await model.update(game, verify: true) } })
             }
         }
+        // Fork (multiboxing): another client while WoW runs, on either license.
+        if state.isRunning, model.offersWoWAccounts(game) || model.canPlayAnother(game) {
+            let enabled = model.canPlayAnother(game)
+            let accounts = model.knownWoWAccounts(for: game).filter { model.isAvailableWoWAccount($0, for: game) }
+            if accounts.count < 2 {
+                menu.addItem(ActionItem("Play Another Copy", enabled: enabled) { Task { await model.play(game, another: .askInWoW) } })
+            } else {
+                let item = NSMenuItem(title: "Play Another Copy", action: nil, keyEquivalent: "")
+                let choices = NSMenu()
+                choices.autoenablesItems = false
+                for account in accounts {
+                    choices.addItem(ActionItem(WoWAccountSheet.title(for: account, among: accounts), enabled: enabled) {
+                        Task { await model.play(game, another: .account(account)) }
+                    })
+                }
+                choices.addItem(.separator())
+                choices.addItem(ActionItem("Ask in WoW", enabled: enabled) { Task { await model.play(game, another: .askInWoW) } })
+                item.submenu = choices
+                menu.addItem(item)
+            }
+        }
         if let automatic, automatic.menu == nil {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             menu.addItem(automatic)
