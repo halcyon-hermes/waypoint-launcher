@@ -11,22 +11,27 @@ enum GameMenuItems {
         var play: [NSMenuItem] = [], update: [NSMenuItem] = [], downloading: [NSMenuItem] = []
         // Older WoW releases for other servers keep to their own section, as in the library.
         var legacy: [NSMenuItem] = []
-        for game in model.recentlyPlayedFirst(model.games) where game.isSupported {
+        // Fork: the library's rows (Edit Library); a game's update or
+        // download shows once however many rows it has.
+        var shownGames = Set<String>()
+        for (game, license) in model.libraryRows(model.recentlyPlayedFirst(model.games)) where game.isSupported {
+            let name = license.map { "\(game.displayName) · \($0.name)" } ?? game.displayName
             if let item = downloadItem(uid: game.id, name: game.displayName, phase: model.phase(of: game), model: model) {
-                downloading.append(item)
+                if shownGames.insert(game.id).inserted { downloading.append(item) }
             } else if model.availableUpdate(for: game) != nil, GameUpdate.canUpdate(game.install) {
+                guard shownGames.insert(game.id).inserted else { continue }
                 let title = model.running.contains(game.id) ? "\(game.displayName) (running)" : game.displayName
                 update.append(ActionItem(title, enabled: model.canUpdate(game)) { [model] in
                     Task { await model.update(game) }
                 })
             } else {
-                let title = model.running.contains(game.id) ? "\(game.displayName) (running)" : game.displayName
-                let item = ActionItem(title, enabled: model.canPlay(game)) { [model] in
+                let title = model.isRunning(game, license: license) ? "\(name) (running)" : name
+                let item = ActionItem(title, enabled: model.canPlay(game, license: license)) { [model] in
                     // A Windows game has no app for macOS to bring forward:
                     // Waypoint does it, and only while it's the active app,
                     // which a Dock or menu bar click doesn't make it.
                     if game.install.platform == .windows { NSApp.bringToFront() }
-                    Task { await model.play(game) }
+                    Task { await model.play(game, license: license) }
                 }
                 if game.install.isLegacyClient { legacy.append(item) } else { play.append(item) }
             }

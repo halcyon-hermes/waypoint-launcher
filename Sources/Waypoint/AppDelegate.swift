@@ -190,6 +190,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Task { await model.locateInstalledGames(in: window, legacyOnly: true) }
     }
 
+    /// Fork: pick the library's rows, in a sheet on the library window.
+    @objc func editLibrary(_ sender: Any?) {
+        showLibrary(nil)
+        guard let controller = libraryWindow?.contentViewController else { return }
+        controller.presentAsSheet(LibraryPicksSheet(model: model))
+    }
+
     @objc func rescan(_ sender: Any?) {
         model.reload()
     }

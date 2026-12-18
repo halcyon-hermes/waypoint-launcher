@@ -17,6 +17,8 @@ struct GameRowState {
     var showsEdition: Bool
     /// The chosen WoW license, when the account has several to choose from.
     var wowAccount: String?
+    /// Fork: the WoW license this row launches on (Edit Library), if any.
+    var license: WoWGameAccount? = nil
     var download: DownloadControls
     /// The game's picture, once it has been downloaded.
     var banner: URL?
@@ -27,15 +29,16 @@ struct GameRowState {
 }
 
 extension GameRowState {
-    @MainActor init(_ game: Game, model: AppModel) {
-        self.init(game: game, phase: model.phase(of: game), isRunning: model.isRunning(game),
+    @MainActor init(_ game: Game, license: WoWGameAccount? = nil, model: AppModel) {
+        self.init(game: game, phase: model.phase(of: game, license: license), isRunning: model.isRunning(game, license: license),
                   showsSignInFailure: model.showsHearthstoneSignInFailure(for: game),
                   needsWoWSignIn: model.needsWoWSignIn(for: game),
                   needsStorageRecovery: model.gamesNeedingStorageRecovery.contains(game.id),
-                  update: model.availableUpdate(for: game), canPlay: model.canPlay(game),
+                  update: model.availableUpdate(for: game), canPlay: model.canPlay(game, license: license),
                   canUpdate: model.canUpdate(game), showsEdition: game.install.productCode == "hero" &&
                     (WindowsHeroes.isAvailable || model.heroesEdition(.windows) != nil),
-                  wowAccount: model.shownWoWAccount(for: game)?.name,
+                  wowAccount: license?.name ?? model.shownWoWAccount(for: game)?.name,
+                  license: license,
                   download: DownloadControls(uid: game.id, model: model),
                   banner: model.artwork(productCode: game.install.productCode).picture,
                   automaticStatus: model.automaticUpdateStatus(for: game),
@@ -164,7 +167,7 @@ final class GameCell: NSView {
                 icon.showFileIcon(at: path)
             }
         }
-        name.stringValue = game.displayName
+        name.stringValue = state.license.map { "\(game.displayName) · \($0.name)" } ?? game.displayName
         if state.showsEdition {
             let edition = edition ?? makeEdition()
             edition.isHidden = false
@@ -383,7 +386,7 @@ final class GameCell: NSView {
         } else if state.update != nil, GameUpdate.canUpdate(game.install) {
             Task { await model.update(game) }
         } else {
-            Task { await model.play(game) }
+            Task { await model.play(game, license: state.license) }
         }
     }
 
@@ -430,7 +433,7 @@ final class GameCell: NSView {
             if state.needsStorageRecovery {
                 menu.addItem(ActionItem("Repair Game Data", enabled: state.canPlay) { Task { await model.recoverWoWUpdate(for: game) } })
             } else if state.canPlay {
-                menu.addItem(ActionItem("Play Without Updating") { Task { await model.play(game) } })
+                menu.addItem(ActionItem("Play Without Updating") { Task { await model.play(game, license: state.license) } })
             }
             guard let automatic else { return nil }
             menu.addItem(automatic)
@@ -444,9 +447,10 @@ final class GameCell: NSView {
         }
         if !game.install.isLegacyClient, game.isSupported, !state.isRunning {
             if model.availableUpdate(for: game) != nil {
-                menu.addItem(ActionItem("Play Without Updating") { Task { await model.play(game) } })
+                menu.addItem(ActionItem("Play Without Updating") { Task { await model.play(game, license: state.license) } })
             }
-            if model.offersWoWAccounts(game), let scope = model.wowAccountScope(for: game) {
+            // A license row (Edit Library) always plays its own license.
+            if state.license == nil, model.offersWoWAccounts(game), let scope = model.wowAccountScope(for: game) {
                 let choose = ActionItem("Find WoW Accounts…", enabled: model.canPlay(game)) { [weak self] in
                     self?.window?.contentViewController?.presentAsSheet(WoWAccountSheet(
                         load: { try await model.findWoWAccounts(for: game, in: scope) },
@@ -491,7 +495,7 @@ final class GameCell: NSView {
                 }
             }
             let others = model.accounts.filter { $0.id != model.activeAccount?.id }
-            if !others.isEmpty {
+            if !others.isEmpty, state.license == nil {
                 let playAs = NSMenuItem(title: "Play As", action: nil, keyEquivalent: "")
                 playAs.submenu = NSMenu()
                 for account in others {
@@ -501,7 +505,7 @@ final class GameCell: NSView {
                 }
                 menu.addItem(playAs)
             }
-            menu.addItem(ActionItem("Sign In Again and Play") { Task { await model.play(game, forceSignIn: true) } })
+            menu.addItem(ActionItem("Sign In Again and Play") { Task { await model.play(game, forceSignIn: true, license: state.license) } })
             if GameUpdate.canUpdate(game.install) {
                 menu.addItem(.separator())
                 // With the other update commands; Play keeps the top slot.
@@ -512,33 +516,16 @@ final class GameCell: NSView {
                 menu.addItem(ActionItem("Verify Files", enabled: state.canUpdate) { Task { await model.update(game, verify: true) } })
             }
         }
-        // Fork (multiboxing): another client while WoW runs, on either license.
-        if state.isRunning, model.offersWoWAccounts(game) || model.canPlayAnother(game) {
-            let enabled = model.canPlayAnother(game)
-            let accounts = model.knownWoWAccounts(for: game).filter { model.isAvailableWoWAccount($0, for: game) }
-            if accounts.count < 2 {
-                menu.addItem(ActionItem("Play Another Copy", enabled: enabled) { Task { await model.play(game, another: .askInWoW) } })
-            } else {
-                let item = NSMenuItem(title: "Play Another Copy", action: nil, keyEquivalent: "")
-                let choices = NSMenu()
-                choices.autoenablesItems = false
-                for account in accounts {
-                    choices.addItem(ActionItem(WoWAccountSheet.title(for: account, among: accounts), enabled: enabled) {
-                        Task { await model.play(game, another: .account(account)) }
-                    })
-                }
-                choices.addItem(.separator())
-                choices.addItem(ActionItem("Ask in WoW", enabled: enabled) { Task { await model.play(game, another: .askInWoW) } })
-                item.submenu = choices
-                menu.addItem(item)
-            }
-        }
         if let automatic, automatic.menu == nil {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             menu.addItem(automatic)
         }
         if game.isInstalled {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
+            // Fork: pick the library's rows, e.g. one per WoW license.
+            menu.addItem(ActionItem("Edit Library…") { [weak self] in
+                self?.window?.contentViewController?.presentAsSheet(LibraryPicksSheet(model: model))
+            })
             menu.addItem(ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([game.finderItem]) })
             if let addOns = game.addOnsFolder {
                 menu.addItem(ActionItem("Open AddOns Folder") { NSWorkspace.shared.open(addOns) })

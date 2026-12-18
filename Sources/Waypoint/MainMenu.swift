@@ -34,6 +34,7 @@ enum MainMenu {
         file.addItem(withTitle: "Locate Installed Games…", action: #selector(AppDelegate.locateInstalledGames(_:)), keyEquivalent: "o")
         file.addItem(withTitle: "Locate Older World of Warcraft…", action: #selector(AppDelegate.locateLegacyClient(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Rescan Games", action: #selector(AppDelegate.rescan(_:)), keyEquivalent: "r")
+        file.addItem(withTitle: "Edit Library…", action: #selector(AppDelegate.editLibrary(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 

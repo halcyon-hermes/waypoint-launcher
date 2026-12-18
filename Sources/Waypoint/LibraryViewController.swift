@@ -22,7 +22,7 @@ final class LibraryViewController: NSViewController, NSTableViewDataSource, NSTa
         /// than one row going and another appearing.
         var id: String {
             switch self {
-            case .game(let row): "title \(row.game.id)"
+            case .game(let row): "title \(row.game.id)" + (row.license.map { "#\($0.id)" } ?? "")
             case .installable(let row): "title \(row.uid)"
             case .availableHeader: "available header"
             case .legacyHeader: "legacy header"
@@ -221,7 +221,8 @@ final class LibraryViewController: NSViewController, NSTableViewDataSource, NSTa
             LegacyClient.Edition.allCases.firstIndex(of: $0.install.legacyEdition!)! < LegacyClient.Edition.allCases.firstIndex(of: $1.install.legacyEdition!)!
         }
         let official = model.games.filter { !$0.install.isLegacyClient }
-        var rows = official.map { Row.game(GameRowState($0, model: model)) }
+        // Fork: the picked rows (Edit Library), e.g. one per WoW license.
+        var rows = model.libraryRows(official).map { Row.game(GameRowState($0.game, license: $0.license, model: model)) }
         // The ones with no row above.
         var available: [Row] = []
         for product in model.installable {

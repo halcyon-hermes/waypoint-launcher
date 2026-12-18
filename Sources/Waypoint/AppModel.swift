@@ -204,6 +204,17 @@ final class AppModel {
     private var wowAccountStore = WoWAccountStore.load() {
         didSet { wowAccountStore.save() }
     }
+    /// Fork: the launch rows picked in Edit Library (none: every game).
+    var libraryPicks = LibraryPicks.load() {
+        didSet { if oldValue != libraryPicks { libraryPicks.save() } }
+    }
+    /// Fork: clients started from license rows, so each row knows its own.
+    private(set) var licenseClients = LicenseClients.load() {
+        didSet { if oldValue != licenseClients { licenseClients.save() } }
+    }
+    /// Fork: the row (`LibraryPick.key`) whose Play is signing in or starting.
+    private(set) var startingRow: String?
+    }
     private var isFindingWoWAccounts = false
     private var profileFetches: Set<String> = []
 
@@ -1847,16 +1858,51 @@ final class AppModel {
 
     func canPlay(_ game: Game) -> Bool { !isRunning(game) && canStart(game) }
 
-    /// Fork (multiboxing): one more client of a native WoW that is already
-    /// running, e.g. on the other WoW license. Battle.net allows this; the
-    /// launch itself already opens a new app instance. Same gates as Play
-    /// apart from the running client.
-    func canPlayAnother(_ game: Game) -> Bool { isNativeWoW(game) && isRunning(game) && canStart(game) }
+    // MARK: Fork: library rows per WoW license (multiboxing)
 
-    /// Which license `play(_:another:)` starts the extra client on.
-    enum AnotherWoW: Equatable {
-        case askInWoW
-        case account(WoWGameAccount)
+    /// The rows the library and the Dock/menu bar show, in `games`' order:
+    /// every game once, or the picked rows (Edit Library).
+    func libraryRows(_ games: [Game]) -> [(game: Game, license: WoWGameAccount?)] {
+        // Older WoW releases keep their own group and aren't picked.
+        let official = games.filter { !$0.install.isLegacyClient }
+        guard let picks = libraryPicks.rows(for: official.map(\.id)) else { return games.map { ($0, nil) } }
+        return games.flatMap { game -> [(game: Game, license: WoWGameAccount?)] in
+            if game.install.isLegacyClient { return [(game, nil)] }
+            return picks.filter { $0.uid == game.id }.map { (game, isNativeWoW(game) ? $0.license : nil) }
+        }
+    }
+
+    /// The licenses a game can have rows for in Edit Library.
+    func licenseChoices(for game: Game) -> [WoWGameAccount] {
+        guard isNativeWoW(game) else { return [] }
+        return knownWoWAccounts(for: game).filter { isAvailableWoWAccount($0, for: game) }
+    }
+
+    /// A license row runs while the client it started runs; a plain row
+    /// while any copy of the game runs.
+    func isRunning(_ game: Game, license: WoWGameAccount?) -> Bool {
+        guard let license else { return isRunning(game) }
+        return licenseClients.isRunning(LibraryPick(uid: game.id, license: license).key)
+    }
+
+    /// A license row can start its client while the game's other clients
+    /// run: WoW runs several copies, and every start opens a new instance.
+    /// The other gates (updates, sign-in, another start) are Play's.
+    func canPlay(_ game: Game, license: WoWGameAccount?) -> Bool {
+        guard let license, isNativeWoW(game) else { return canPlay(game) }
+        return !isRunning(game, license: license) && canStart(game)
+    }
+
+    /// The game's phase, except that signing in and starting show only on
+    /// the row whose Play began them (the others are just unavailable).
+    func phase(of game: Game, license: WoWGameAccount?) -> Phase {
+        let current = phase(of: game)
+        switch current {
+        case .signingIn, .launching:
+            if let startingRow, startingRow != LibraryPick(uid: game.id, license: license).key { return .idle }
+            return current
+        default: return current
+        }
     }
 
     private func canStart(_ game: Game) -> Bool {
@@ -1871,10 +1917,17 @@ final class AppModel {
     /// `forceSignIn` skips the saved token, for when the game rejects it.
     /// `accountID`: Play As, another saved account for this launch only; the
     /// active one stays active.
-    /// `another`: start one more client next to the running one, on that
-    /// license for this launch only (the saved WoW Account stays).
-    func play(_ game: Game, forceSignIn: Bool = false, as accountID: String? = nil, another: AnotherWoW? = nil) async {
-        guard another == nil ? canPlay(game) : canPlayAnother(game) else { return }
+    /// `license` (fork): a license row's Play, a client on that WoW license
+    /// for this launch only (the saved WoW Account stays), also while the
+    /// game's other clients run.
+    func play(_ game: Game, forceSignIn: Bool = false, as accountID: String? = nil, license: WoWGameAccount? = nil) async {
+        let license = isNativeWoW(game) ? license : nil
+        guard canPlay(game, license: license) else { return }
+        let rowKey = LibraryPick(uid: game.id, license: license).key
+        // Started next to a running client: they share Logs/Connection.log.
+        let alongside = isRunning(game)
+        startingRow = rowKey
+        defer { if startingRow == rowKey { startingRow = nil } }
         if let edition = game.install.legacyEdition {
             await playLegacy(game, edition: edition)
             return
@@ -1983,12 +2036,12 @@ final class AppModel {
                 signIn = fresh
             }
             let token = signIn.token
-            if plan.codename == "WoW", !plan.isWindows, let another {
-                let pick: WoWGameAccount? = switch another { case .account(let account): account; case .askInWoW: nil }
-                plan.gameAccount = wowAccountStore.extraLaunchAccount(pick, for: token, region: plan.region)
-                // Without a license name WoW shows its own picker.
+            if plan.codename == "WoW", !plan.isWindows, let license {
+                plan.gameAccount = wowAccountStore.extraLaunchAccount(license, for: token, region: plan.region)
+                // A license gone from the account: WoW shows its own picker.
                 plan.keepsStoredGameAccount = false
-                Log.info(.launch, "another_client", nil, ["uid": game.id, "game_account": plan.gameAccount != nil ? "selected" : "ask"])
+                Log.info(.launch, "license_row", nil, ["uid": game.id, "game_account": plan.gameAccount != nil ? "selected" : "ask",
+                                                       "alongside": alongside])
             } else if plan.codename == "WoW", !plan.isWindows {
                 plan.gameAccount = wowAccountStore.launchAccount(for: token, uid: game.id, region: plan.region)
                 plan.keepsStoredGameAccount = plan.gameAccount == nil
@@ -2019,10 +2072,11 @@ final class AppModel {
                         try await GameLauncher.launch(plan, token: token, gameName: game.displayName)
                     }
                 } else { pid = try await GameLauncher.launch(plan, token: token, gameName: game.displayName) }
-                // An extra client shares Logs/Connection.log with the first
-                // one, so its login result isn't watched (it would replace
-                // the first client's receipt). A failed login shows in WoW.
-                if monitorsWoW, signIn.saved, another == nil {
+                if license != nil, monitorsWoW { licenseClients.record(pid: pid, for: rowKey) }
+                // A client next to another shares Logs/Connection.log with
+                // it, so its login result isn't watched (it would replace the
+                // first client's receipt). A failed login shows in WoW.
+                if monitorsWoW, signIn.saved, !alongside {
                     observeWoWLogin(pid: pid, game: game, plan: plan, token: token, usedCache: usedCache)
                 } else if isHearthstone {
                     if hearthstoneSignInFailure != nil { hearthstoneSignInFailure = nil }
@@ -2810,6 +2864,8 @@ final class AppModel {
         let started = nowRunning.subtracting(running)
         notePlayed(Set(discoveredGames.filter { started.contains($0.id) }.map(\.install.uid)))
         running = nowRunning
+        let clients = licenseClients.pruned()
+        if clients != licenseClients { licenseClients = clients }
         for game in windowsGames {
             for pid in windowsProcesses[game.id] ?? [] { observeWindowsExit(pid: pid, game: game) }
         }
