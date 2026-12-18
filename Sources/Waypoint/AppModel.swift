@@ -214,7 +214,6 @@ final class AppModel {
     }
     /// Fork: the row (`LibraryPick.key`) whose Play is signing in or starting.
     private(set) var startingRow: String?
-    }
     private var isFindingWoWAccounts = false
     private var profileFetches: Set<String> = []
 
