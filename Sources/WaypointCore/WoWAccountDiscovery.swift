@@ -56,15 +56,16 @@ public final class WoWAccountDiscovery {
     struct Endpoint: Equatable, Sendable {
         var host: String
         var port: UInt16
-        var regionID: UInt64
+        var regionID: UInt64?
     }
 
-    /// Only regions whose endpoint and region number were seen working.
-    nonisolated static func endpoint(for region: Region) -> Endpoint? {
+    /// Upstream enables EU for the browser sign-in profile check only; the fork enables it fully.
+    nonisolated static func endpoint(for region: Region, profileOnly: Bool = false) -> Endpoint? {
         switch region {
         case .us: Endpoint(host: "us.actual.battle.net", port: 1119, regionID: 1)
         // Battle.net numbers Europe 2 (US 1, KR 3, TW 4, CN 5). Added in the
-        // rymdlego fork; the service and certificate match the US one.
+        // halcyon-hermes fork for every lookup (licences too), not only the
+        // profile check upstream enables; the service and certificate match the US one.
         case .eu: Endpoint(host: "eu.actual.battle.net", port: 1119, regionID: 2)
         case .kr, .cn: nil
         }
@@ -126,7 +127,7 @@ public final class WoWAccountDiscovery {
     /// Whose ticket `token` is, as the game service says once it signed in
     /// with it: proof that the ticket works, without asking for anything else.
     public func profile(token: LoginToken, build: UInt64, region: Region) async throws -> NativeAccountProfile {
-        try await withSession(token: token, build: build, region: region) { session in
+        try await withSession(token: token, build: build, region: region, profileOnly: true) { session in
             guard let profile = session.profile else { throw Failure.malformed }
             return profile
         }
@@ -167,9 +168,9 @@ public final class WoWAccountDiscovery {
     }
 
     /// Signs in on a fresh connection, runs `operation` on it, and closes it.
-    private func withSession<T>(token: LoginToken, build: UInt64, region: Region,
+    private func withSession<T>(token: LoginToken, build: UInt64, region: Region, profileOnly: Bool = false,
                                 _ operation: @MainActor (Session) async throws -> T) async throws -> T {
-        guard let endpoint = Self.endpoint(for: region) else { throw Failure.unsupported }
+        guard let endpoint = Self.endpoint(for: region, profileOnly: profileOnly) else { throw Failure.unsupported }
         guard let owner = UInt64(token.accountID), owner > 0 else { throw Failure.identityMismatch }
         guard build > 0 else { throw Failure.unavailable }
         guard session == nil, !(isShared && Self.hasOpenSession) else { throw Failure.busy }
@@ -234,7 +235,7 @@ private final class Session {
 
     private let transport: any WoWAccountTransport
     private let owner: UInt64
-    private let regionID: UInt64
+    private let regionID: UInt64?
     private var nextToken: UInt64 = 1
     private var frames = 0
     private var bytes = 0
@@ -244,7 +245,7 @@ private final class Session {
     /// Why the connection was closed, once it was. The first reason stays.
     private(set) var ending: Ending?
 
-    init(transport: any WoWAccountTransport, owner: UInt64, regionID: UInt64) {
+    init(transport: any WoWAccountTransport, owner: UInt64, regionID: UInt64?) {
         self.transport = transport
         self.owner = owner
         self.regionID = regionID
@@ -292,6 +293,7 @@ private final class Session {
 
     /// The signed-in account's WoW accounts in the session's region.
     func accounts() async throws -> [WoWGameAccount] {
+        guard let regionID else { throw Failure.unsupported }
         let list = try await call(.accountList, Wire.Service.account, method: 108)
         var seen = Set<[UInt64]>()
         var handles: [Wire.Handle] = []

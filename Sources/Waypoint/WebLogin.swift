@@ -14,7 +14,12 @@ final class TokenCatcher: NSObject, WKNavigationDelegate {
     private var done = false
 
     private func check(_ url: URL?) -> Bool {
-        guard !done, let url, let token = BattleNetLogin.token(fromCallback: url) else { return false }
+        guard !done, let url, url.host?.lowercased() == "localhost" else { return false }
+        // Cancel malformed returns too, so WebKit never sends a ticket to a local service.
+        guard let token = BattleNetLogin.token(fromCallback: url) else {
+            onFailure?()
+            return true
+        }
         done = true
         onToken?(token)
         return true
@@ -341,11 +346,7 @@ final class LoginWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler {
                                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.title = title
             window.contentMinSize = NSSize(width: 480, height: 600)
-            // The browser return is verified with WoW's game service, which
-            // only the Americas sign-in has been tried with.
-            let supportsBrowserReturn = url.host == "us.battle.net"
-                && URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                    .contains { $0.name == "app" && $0.value == "WoW" } == true
+            let supportsBrowserReturn = BrowserLoginReturn.region(for: url) != nil
             let passkey = supportsBrowserReturn ? Self.browserPasskeyNotice : Self.passkeyNotice
             let noticeLabel = NSTextField(wrappingLabelWithString: [notice, passkey].compactMap { $0 }.joined(separator: "\n\n"))
             noticeLabel.textColor = .secondaryLabelColor

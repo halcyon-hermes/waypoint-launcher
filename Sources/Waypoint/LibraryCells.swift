@@ -15,6 +15,7 @@ struct GameRowState {
     var canPlay: Bool
     var canUpdate: Bool
     var showsEdition: Bool
+    var showsBuildNumbers: Bool
     /// The chosen WoW license, when the account has several to choose from.
     var wowAccount: String?
     /// Fork: the WoW license this row launches on (Edit Library), if any.
@@ -37,6 +38,7 @@ extension GameRowState {
                   update: model.availableUpdate(for: game), canPlay: model.canPlay(game, license: license),
                   canUpdate: model.canUpdate(game), showsEdition: game.install.productCode == "hero" &&
                     (WindowsHeroes.isAvailable || model.heroesEdition(.windows) != nil),
+                  showsBuildNumbers: model.showsBuildNumbers,
                   wowAccount: license?.name ?? model.shownWoWAccount(for: game)?.name,
                   license: license,
                   download: DownloadControls(uid: game.id, model: model),
@@ -186,6 +188,7 @@ final class GameCell: NSView {
 
         var fraction: Double?
         var showsError = false
+        var keepAccountVisible = false
         var downloadTooltip: (() -> String)?
         var detailTooltip: String?
         detail.textColor = .secondaryLabelColor
@@ -233,8 +236,12 @@ final class GameCell: NSView {
                 if state.automaticStatus != nil { detailTooltip = detail.stringValue }
                 detail.textColor = .systemOrange
             } else {
-                detail.stringValue = Self.summary(of: game, wowAccount: state.wowAccount)
-                if game.install.isLegacyClient {
+                detail.stringValue = Self.summary(of: game, wowAccount: state.wowAccount, showBuild: state.showsBuildNumbers)
+                if state.showsBuildNumbers, state.wowAccount != nil {
+                    // In a narrow row keep the build and license suffixes (WoW1 vs WoW2).
+                    keepAccountVisible = true
+                    detailTooltip = detail.stringValue
+                } else if game.install.isLegacyClient {
                     detailTooltip = game.isSupported ? "Windows version, runs with Metal." : "Requires a Mac with Apple silicon and macOS 26.4 or later."
                 } else {
                     detailTooltip = WindowsTitle.forInstall(game.install)?.backendDescription
@@ -244,6 +251,10 @@ final class GameCell: NSView {
 
         if detail.toolTip != detailTooltip { detail.toolTip = detailTooltip }
         downloadDetailsView.showsError = showsError
+        if !showsError {
+            let mode: NSLineBreakMode = keepAccountVisible ? .byTruncatingHead : .byTruncatingTail
+            if detail.lineBreakMode != mode { detail.lineBreakMode = mode }
+        }
         downloadDetailsView.fraction = fraction
         downloadDetailsView.details = downloadTooltip
         if downloadButtons != nil || DownloadButtons.haveAny(for: state.download, phase: state.phase) {
@@ -578,12 +589,12 @@ final class GameCell: NSView {
     /// need Rosetta, or "Windows" (and "Preview") for Windows games, whose
     /// backend is in the line's tooltip. The full version is in the name's
     /// tooltip.
-    private static func summary(of game: Game, wowAccount: String?) -> String {
+    private static func summary(of game: Game, wowAccount: String?, showBuild: Bool) -> String {
         var parts: [String] = []
         if let edition = game.install.legacyEdition {
-            parts.append(edition.patch)
-        } else if let version = game.install.version {
-            parts.append(version.split(separator: ".").prefix(3).joined(separator: "."))
+            parts.append(showBuild ? "\(edition.patch) (\(edition.build))" : edition.patch)
+        } else if let version = game.install.version, !version.isEmpty {
+            parts.append(showBuild ? version : version.split(separator: ".").prefix(3).joined(separator: "."))
         }
         if let region = game.install.region { parts.append(region.uppercased()) }
         if let wowAccount { parts.append(wowAccount) }
